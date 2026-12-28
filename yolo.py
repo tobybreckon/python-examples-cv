@@ -22,7 +22,7 @@
 
 # To use first download the following files:
 
-# https://pjreddie.com/media/files/yolov3.weights (OpenCV 4.x)
+# https://data.pjreddie.com/files/yolov3.weights (OpenCV 4.x)
 # https://github.com/pjreddie/darknet/blob/master/cfg/yolov3.cfg?raw=true (4.x)
 # (OpenCV 5.x):
 # https://huggingface.co/opencv/opencv_contribution/resolve/main/yolov3/yolov3.onnx

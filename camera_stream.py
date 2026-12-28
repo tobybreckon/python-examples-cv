@@ -91,7 +91,6 @@ threadList = []    # list of current threads (i.e. multi-camera/thread safe)
 
 def closeDownAllThreadsCleanly():
     global exitingNow
-    global threadList
 
 # set exit flag to cause each thread to exit
 

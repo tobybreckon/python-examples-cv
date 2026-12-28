@@ -56,6 +56,12 @@ parser.add_argument(
     help="rescale image by this factor",
     default=1.0)
 parser.add_argument(
+    "-sr",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
+parser.add_argument(
     "-e",
     "--eigenfaces",
     type=int,
@@ -261,6 +267,22 @@ def find_matching_face(
 
 ##########################################################################
 
+# draw text on an image using the TrueType font support in OpenCV 5.x, which
+# allows characters beyond ASCII (e.g. é or ü), or otherwise fall back to the
+# original (ASCII only) fonts in OpenCV 4.x (N.B. the built-in 5.x font has
+# no Greek letters, for which cv2.FontFace() can instead load a .ttf font file)
+
+
+def draw_text(image, text, position, colour, size=16):
+    if hasattr(cv2, 'FontFace'):
+        cv2.putText(image, text, position, colour, cv2.FontFace("sans"), size)
+    else:
+        text = text.encode('ascii', 'replace').decode()
+        cv2.putText(image, text, position,
+                    cv2.FONT_HERSHEY_SIMPLEX, size / 32, colour)
+
+##########################################################################
+
 # define video capture object
 
 
@@ -313,12 +335,28 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
 
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
+
     while (keep_processing):
 
         # if video file successfully open then read frame from video
 
         if (cap.isOpened):
             ret, frame = cap.read()
+
+            # when we reach the end of the video (file) exit cleanly
+
+            if (ret == 0):
+                keep_processing = False
+                continue
 
             # rescale if specified
 
@@ -368,10 +406,9 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
             # show best match / display name and Mahalanobis distance for best
             # match
 
-            cv2.putText(frame, names[face_index] +
-                        ": " +
-                        str(round(face_distance, 2)), (x, y + h + 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0))
+            draw_text(frame, names[face_index] + ": " +
+                      str(round(face_distance, 2)), (x, y + h + 15),
+                      (0, 255, 0))
 
             # display stored equalizeHist version side-by-side
 

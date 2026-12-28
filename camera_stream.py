@@ -51,7 +51,7 @@
 
 # import the necessary packages
 
-from threading import Thread
+from threading import Lock, Thread
 import cv2
 import sys
 import atexit
@@ -62,8 +62,8 @@ import logging
 # handle older versions of OpenCV (that had a different constuctor
 # prototype for cv2.VideoCapture() it appears) semi-gracefully
 
-(majorCV, minorCV, _) = cv2.__version__.split(".")
-if ((majorCV <= '3') and (minorCV <= '4')):
+(majorCV, minorCV) = cv2.__version__.split(".")[:2]
+if ((int(majorCV), int(minorCV)) < (3, 4)):
     raise NameError('OpenCV version < 3.4,'
                     + ' not compatible with CameraVideoStream()')
 
@@ -91,7 +91,6 @@ threadList = []    # list of current threads (i.e. multi-camera/thread safe)
 
 def closeDownAllThreadsCleanly():
     global exitingNow
-    global threadList
 
 # set exit flag to cause each thread to exit
 
@@ -121,6 +120,9 @@ class CameraVideoStream:
         # be stopped or suspended
         self.stopped = False
         self.suspend = False
+
+        # lock to ensure the camera is only used by one thread at a time
+        self.camera_lock = Lock()
 
         # set these to null values initially
         self.grabbed = 0
@@ -217,20 +219,21 @@ class CameraVideoStream:
             # provided we are not suspended (and get timestamp)
 
             if not (self.suspend):
-                self.camera.grab()
-                latest_timestamp = self.camera.get(cv2.CAP_PROP_POS_MSEC)
-                if ((latest_timestamp > self.timestamp)
-                        or (self.use_timestamps is False)):
-                    (self.grabbed, self.frame) = self.camera.retrieve()
-                    self.framecounter += 1
-                    logging.info("GRAB - frame %d @ time %f",
-                                 self.framecounter, latest_timestamp)
-                    logging.debug("GRAB - inter-frame diff (ms) %f",
-                                  latest_timestamp - self.timestamp)
-                    self.timestamp = latest_timestamp
-                else:
-                    logging.info("GRAB - same timestamp skip %d",
-                                 latest_timestamp)
+                with self.camera_lock:
+                    self.camera.grab()
+                    latest_timestamp = self.camera.get(cv2.CAP_PROP_POS_MSEC)
+                    if ((latest_timestamp > self.timestamp)
+                            or (self.use_timestamps is False)):
+                        (self.grabbed, self.frame) = self.camera.retrieve()
+                        self.framecounter += 1
+                        logging.info("GRAB - frame %d @ time %f",
+                                     self.framecounter, latest_timestamp)
+                        logging.debug("GRAB - inter-frame diff (ms) %f",
+                                      latest_timestamp - self.timestamp)
+                        self.timestamp = latest_timestamp
+                    else:
+                        logging.info("GRAB - same timestamp skip %d",
+                                     latest_timestamp)
 
     def grab(self):
         # return status of most recent grab by the thread
@@ -278,20 +281,24 @@ class CameraVideoStream:
         # first suspend thread
         self.suspend = True
 
-        # set value - wrapping it in grabs() so it takes effect
-        self.camera.grab()
-        ret_val = self.camera.set(property_name, property_value)
-        self.camera.grab()
+        # wait for any frame grab already in progress in the thread to finish
+        with self.camera_lock:
 
-        # whilst we are still suspended flush the frame buffer held inside
-        # the object by reading a new frame with new settings otherwise a race
-        # condition will exist between the thread's next call to update() after
-        # it un-suspends and the next call to read() by the object user
-        (self.grabbed, self.frame) = self.camera.read()
-        self.timestamp = self.camera.get(cv2.CAP_PROP_POS_MSEC)
-        self.framecounter += 1
-        logging.info("GRAB - frame %d @ time %f",
-                     self.framecounter, self.timestamp)
+            # set value - wrapping it in grabs() so it takes effect
+            self.camera.grab()
+            ret_val = self.camera.set(property_name, property_value)
+            self.camera.grab()
+
+            # whilst we are still suspended flush the frame buffer held inside
+            # the object by reading a new frame with new settings otherwise a
+            # race condition will exist between the thread's next call to
+            # update() after it un-suspends and the next call to read() by the
+            # object user
+            (self.grabbed, self.frame) = self.camera.read()
+            self.timestamp = self.camera.get(cv2.CAP_PROP_POS_MSEC)
+            self.framecounter += 1
+            logging.info("GRAB - frame %d @ time %f",
+                         self.framecounter, self.timestamp)
 
         # restart thread by unsuspending it
         self.suspend = False
@@ -310,8 +317,13 @@ class CameraVideoStream:
             return self.framecounter_last_read
 
         # default to behavior as per OpenCV manual for
-        # VideoCapture()
-        return self.camera.get(property_name)
+        # VideoCapture() - suspending the thread as per set() above
+        self.suspend = True
+        with self.camera_lock:
+            ret_val = self.camera.get(property_name)
+        self.suspend = False
+
+        return ret_val
 
     def getBackendName(self):
         # get a video capture backend (behavior as per OpenCV manual for

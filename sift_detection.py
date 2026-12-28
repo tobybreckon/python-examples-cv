@@ -25,24 +25,6 @@ import numpy as np
 
 #####################################################################
 
-# check if the OpenCV we are using has the extra modules available
-
-
-def extraOpenCVModulesPresent():
-
-    # we only need to check this once and remember the result
-    # so we can do this via a stored function attribute (static variable)
-    # which is preserved across calls
-
-    if not hasattr(extraOpenCVModulesPresent, "already_checked"):
-        (is_built, not_built) = cv2.getBuildInformation().split("Disabled:")
-        extraOpenCVModulesPresent.already_checked = ('xfeatures2d' in is_built)
-
-    return extraOpenCVModulesPresent.already_checked
-
-#####################################################################
-
-
 keep_processing = True
 
 # parse command line arguments for camera ID or video file
@@ -68,7 +50,7 @@ parser.add_argument(
     "--set_resolution",
     type=int,
     nargs=2,
-    help='override default camera resolution as H W')
+    help='override default camera resolution as W H')
 parser.add_argument(
     'video_file',
     metavar='video_file',
@@ -83,6 +65,7 @@ selection_in_progress = False  # support interactive region selection
 
 compute_object_position_via_homography = False  # compute homography H ?
 transform_image_via_homography = False  # transform whole image via H
+use_magsac = False  # use MAGSAC++ (not RANSAC) to compute H
 show_ellipse_fit = False  # show ellipse fitted to matched points
 show_detection_only = False  # show detction of points only
 MIN_MATCH_COUNT = 10  # number of matches to compute homography
@@ -127,6 +110,9 @@ print("d - display detected feature points on live image")
 print("e - fit ellipse to matched points")
 print("s - switch to SURF features (default: SIFT or ORB)")
 print("o - switch to ORB features (default: SIFT or SURF)")
+print("l - switch to learned DISK features + LightGlue matcher (OpenCV 5.x)")
+print("i - switch (back) to SIFT features")
+print("m - toggle between RANSAC and MAGSAC++ (USAC) to compute homography H")
 print("h - compute homography H (bounding box shown)")
 print("t - transform cropped image region into live image via H")
 
@@ -173,8 +159,8 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
     # create feature point objects
 
-    (major, minor, _) = cv2.__version__.split(".")
-    if ((int(major) >= 4) and (int(minor) >= 4)):
+    (major, minor) = cv2.__version__.split(".")[:2]
+    if ((int(major), int(minor)) >= (4, 4)):
 
         # if we have SIFT available then use it (in main branch of OpenCV)
 
@@ -217,6 +203,10 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         matcher = cv2.FlannBasedMatcher(index_params, search_params)
     else:
         matcher = cv2.BFMatcher()
+
+    # when using DISK features we instead use a learned matcher (LightGlue)
+
+    use_lightglue = False
 
     # override default camera resolution
 
@@ -275,6 +265,8 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
                 # detect features and compute associated descriptor vectors
 
+                # (N.B. crop is colour, which DISK can also make use of)
+
                 (keypoints_cropped_region,
                     descriptors_cropped_region) = (
                         feature_object.detectAndCompute(crop, None))
@@ -310,23 +302,37 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
             # detect and match features from current image
 
             keypoints, descriptors = feature_object.detectAndCompute(
-                gray_frame, None)
+                frame if use_lightglue else gray_frame, None)
 
             # get best matches (and second best matches) between current and
             # cropped region features using a k Nearst Neighboour (kNN)
             # radial matcher with k=2
 
             matches = []
-            if (len(descriptors) > 0):
-                matches = matcher.knnMatch(
-                    descriptors_cropped_region,
-                    trainDescriptors=descriptors, k=2)
+            good_matches = []
+            if ((descriptors is not None) and (len(descriptors) > 1) and
+                    (descriptors_cropped_region is not None)):
+
+                if (use_lightglue):
+
+                    # LightGlue uses the position of the features in addition
+                    # to the descriptors, and directly gives the good matches
+
+                    matcher.setPairInfo(
+                        cv2.KeyPoint_convert(keypoints_cropped_region),
+                        cv2.KeyPoint_convert(keypoints),
+                        crop.shape[1::-1], frame.shape[1::-1])
+                    good_matches = matcher.match(
+                        descriptors_cropped_region, descriptors)
+                else:
+                    matches = matcher.knnMatch(
+                        descriptors_cropped_region,
+                        trainDescriptors=descriptors, k=2)
 
             # perform a first match to second match ratio test as original
             # SIFT paper (known as Lowe's ration) using the matching distances
             # of the first and second matches
 
-            good_matches = []
             try:
                 for (m, n) in matches:
                     if m.distance < 0.7 * n.distance:
@@ -367,12 +373,17 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                             for m in good_matches]).reshape(-1, 1, 2)
 
                     # compute the homography (matrix transform) from one set to
-                    # the other using RANSAC
+                    # the other using RANSAC [Fischler / Bolles, 1981] or
+                    # MAGSAC++ [Barath et al., 2020]
 
+                    method = cv2.USAC_MAGSAC if use_magsac else cv2.RANSAC
                     H, mask = cv2.findHomography(
-                        source_pts, destination_pts, cv2.RANSAC, 5.0)
+                        source_pts, destination_pts, method, 5.0)
 
-                    if (transform_image_via_homography):
+                    if (H is None):
+                        print("No homography found")
+
+                    elif (transform_image_via_homography):
 
                         # if we are transforming the whole image
 
@@ -411,6 +422,16 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                         frame = cv2.polylines(frame, [np.int32(dst)], True,
                                               (0, 0, 255), 3, cv2.LINE_AA)
 
+                    # report which method is in use and number of inliers
+
+                    if (H is not None):
+                        cv2.putText(
+                            frame, '%s: %d inliers / %d matches' % (
+                                'MAGSAC++' if use_magsac else 'RANSAC',
+                                np.count_nonzero(mask), len(good_matches)),
+                            (0, 15), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
+                            (0, 0, 255))
+
                 else:
                     print(
                         "Not enough matches for found for homography - %d/%d" %
@@ -437,7 +458,7 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         if (show_detection_only):
             keypoints, descriptors = feature_object.detectAndCompute(
-                gray_frame, None)
+                frame if use_lightglue else gray_frame, None)
             frame = cv2.drawKeypoints(frame, keypoints, None, (255, 0, 0), 4)
 
         #####################################################################
@@ -500,15 +521,24 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         elif (key == ord('s')):
 
-            if (extraOpenCVModulesPresent()):
-                print("now using - SURF features")
+            try:
                 feature_object = cv2.xfeatures2d.SURF_create(400)
+                print("now using - SURF features")
                 keypoints_cropped_region = []
                 keypoints = []
                 matches = []
                 cropped = False
-            else:
-                print("sorry - SURF xfeatures2d module not available\n")
+
+                # for SURF also reset the matcher (in case ORB was in use)
+
+                FLANN_INDEX_KDTREE = 1
+                index_params = dict(algorithm=FLANN_INDEX_KDTREE, trees=1)
+                matcher = cv2.FlannBasedMatcher(index_params, search_params)
+                use_lightglue = False
+
+            except (AttributeError, cv2.error):
+                # needs extra modules + OPENCV_ENABLE_NONFREE at build time
+                print("sorry - SURF not available in this OpenCV build\n")
 
         # use ORB points
 
@@ -529,6 +559,59 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                                 key_size=12,     # 20
                                 multi_probe_level=1)  # 2
             matcher = cv2.FlannBasedMatcher(index_params, search_params)
+            use_lightglue = False
+
+        # use SIFT points
+
+        elif (key == ord('i')):
+
+            print("now using - SIFT features")
+            feature_object = cv2.SIFT_create(400)
+            keypoints_cropped_region = []
+            keypoints = []
+            matches = []
+            cropped = False
+
+            FLANN_INDEX_KDTREE = 1
+            index_params = dict(algorithm=FLANN_INDEX_KDTREE, trees=1)
+            matcher = cv2.FlannBasedMatcher(index_params, search_params)
+            use_lightglue = False
+
+        # use DISK points + LightGlue matcher (both deep learning based)
+        # DISK - [Tyszkiewicz et al., 2020 - https://arxiv.org/abs/2006.13566]
+        # LightGlue - [Lindenberger et al., 2023 -
+        # https://arxiv.org/abs/2306.13643]
+
+        elif (key == ord('l')):
+
+            try:
+                # increase the image size (in multiples of 16) or the maximum
+                # number of keypoints for better matching, but slower speed
+
+                disk = cv2.DISK_create("disk.onnx", maxKeypoints=512,
+                                       imageSize=(320, 240))
+                lightglue = cv2.LightGlueMatcher_create(
+                    "disk_lightglue.onnx", scoreThreshold=0.2,
+                    type=cv2.LG_DISK)
+
+                print("now using - DISK features + LightGlue matching")
+                feature_object = disk
+                matcher = lightglue
+                keypoints_cropped_region = []
+                keypoints = []
+                matches = []
+                cropped = False
+                use_lightglue = True
+
+            except (AttributeError, cv2.error):
+                print("sorry - DISK / LightGlue not available")
+                print("(needs OpenCV 5.x + files from download-models.sh)\n")
+
+        # toggle homography estimation method
+
+        elif (key == ord('m')):
+            use_magsac = not (use_magsac)
+            print("now using -", "MAGSAC++" if use_magsac else "RANSAC")
 
     # close all windows
 

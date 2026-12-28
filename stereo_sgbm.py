@@ -10,7 +10,7 @@
 
 # Acknowledgements:
 
-# http://opencv-python-tutroals.readthedocs.org/en/latest/ \
+# http://opencv-python-tutorials.readthedocs.org/en/latest/ \
 # py_tutorials/py_calib3d/py_table_of_contents_calib3d/py_table_of_contents_calib3d.html
 
 # http://docs.ros.org/electric/api/cob_camera_calibration/html/calibrator_8py_source.html
@@ -58,7 +58,7 @@ class StereoCamera:
                         cv2.CAP_XIAPI +
                     1))):
                 print("Cannot open pair of Ximea cameras connected.")
-            exit()
+                exit()
 
         elif args.zed:
 
@@ -83,6 +83,14 @@ class StereoCamera:
                     "Cannot open connected ZED stereo camera as camera #: ",
                     args.camera_to_use)
                 exit()
+
+            # override default camera resolution
+
+            if (args.set_resolution is not None):
+                self.camZED.set(cv2.CAP_PROP_FRAME_HEIGHT,
+                                args.set_resolution[1])
+                self.camZED.set(cv2.CAP_PROP_FRAME_WIDTH,
+                                args.set_resolution[0])
 
             # report resolution currently in use for ZED (as various
             # options exist) can use .get()/.set() to read/change also
@@ -112,6 +120,13 @@ class StereoCamera:
                     starting at camera #:",
                     args.camera_to_use)
                 exit()
+
+        # override default camera resolution (for all but ZED camera, as above)
+
+        if ((args.set_resolution is not None) and not (args.zed)):
+            for cam in (self.camL, self.camR):
+                cam.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+                cam.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
 
         self.cameras_opened = True
 
@@ -166,6 +181,13 @@ parser.add_argument(
     type=int,
     help="specify camera to use",
     default=0)
+parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H \
+            (for ZED: size of combined left + right image)')
 parser.add_argument(
     "-cbx",
     "--chessboardx",
@@ -285,12 +307,17 @@ while (keep_processing):
 
         # load calibration from file
 
+        start_directory = os.getcwd()
         os.chdir(args.calibration_path)
         print('Using calibration files: ', args.calibration_path)
         mapL1 = np.load('mapL1.npy')
         mapL2 = np.load('mapL2.npy')
         mapR1 = np.load('mapR1.npy')
         mapR2 = np.load('mapR2.npy')
+        cv_file = cv2.FileStorage("calibration.xml", cv2.FILE_STORAGE_READ)
+        Q = cv_file.getNode("Q").mat()
+        cv_file.release()
+        os.chdir(start_directory)
 
         keep_processing = False
         do_calibration = True  # set to True to skip next loop
@@ -526,9 +553,9 @@ if (chessboard_pattern_detections_paired > 0):  # i.e. if did not load a calib.
     for i in range(len(objpoints_left_only)):
         imgpoints_left_only2, _ = cv2.projectPoints(
             objpoints_left_only[i], rvecsL[i], tvecsL[i], mtxL, distL)
-        errorL = cv2.norm(
-            imgpoints_left_only[i],
-            imgpoints_left_only2,
+        errorL = cv2.norm(  # reshape() as layouts differ in OpenCV 5.x
+            imgpoints_left_only[i].reshape(-1, 2),
+            imgpoints_left_only2.reshape(-1, 2),
             cv2.NORM_L2) / len(imgpoints_left_only2)
         tot_errorL += errorL
 
@@ -540,8 +567,8 @@ if (chessboard_pattern_detections_paired > 0):  # i.e. if did not load a calib.
         imgpoints_right_only2, _ = cv2.projectPoints(
             objpoints_right_only[i], rvecsR[i], tvecsR[i], mtxR, distR)
         errorR = cv2.norm(
-            imgpoints_right_only[i],
-            imgpoints_right_only2,
+            imgpoints_right_only[i].reshape(-1, 2),
+            imgpoints_right_only2.reshape(-1, 2),
             cv2.NORM_L2) / len(imgpoints_right_only2)
         tot_errorR += errorR
 
@@ -704,6 +731,7 @@ print("press x to exit")
 print("press e to export calibration")
 print("press c for false colour mapped disparity")
 print("press f for fullscreen disparity")
+print("press p to save 3D point cloud to file (as .ply)")
 
 print()
 
@@ -794,7 +822,47 @@ while (keep_processing):
             window_nameD,
             cv2.WND_PROP_FULLSCREEN,
             cv2.WINDOW_FULLSCREEN)
+    elif (key == ord('p')):
+
+        # project disparity to 3D using the disparity-to-depth matrix Q
+
+        if not (hasattr(cv2, 'savePointCloud')):
+            print("Sorry - saving point clouds requires OpenCV 5.x")
+            continue
+
+        points = cv2.reprojectImageTo3D(
+            disparity.astype(np.float32) / 16., Q)
+
+        # colour each 3D point from the rectified left image (BGR -> RGB)
+
+        colours = cv2.cvtColor(
+            cv2.remap(frameL, mapL1, mapL2, cv2.INTER_LINEAR),
+            cv2.COLOR_BGR2RGB)
+
+        # keep only pixels with valid disparity (and hence finite depth), as
+        # lists of N points in units of mm (as per the chessboard square size)
+
+        valid = (disparity > 0) & np.isfinite(points).all(axis=2)
+
+        if (np.any(valid)):
+            filename = time.strftime('pointcloud-%d-%m-%y-%H-%M-%S.ply')
+            cv2.savePointCloud(
+                filename, vertices=points[valid].reshape(-1, 1, 3),
+                rgb=(colours[valid] / 255).astype(
+                    np.float32).reshape(-1, 1, 3))
+            print("Saved", np.count_nonzero(valid), "3D points to:",
+                  os.path.abspath(filename))
+        else:
+            print("No valid disparity available - point cloud not saved.")
+
     elif (key == ord('e')):
+
+        # only export a new calibration (i.e. if did not load calib.)
+
+        if (chessboard_pattern_detections_paired == 0):
+            print("Calibration was loaded from file - nothing to export.")
+            continue
+
         # export to named folder path as numpy data
         try:
             os.mkdir('calibration')

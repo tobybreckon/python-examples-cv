@@ -17,7 +17,11 @@
 # This code: significant portions based in part on the example available at:
 # https://github.com/opencv/opencv/blob/master/samples/dnn/object_detection.py
 
-# To use first download and unpack the following files:
+# To use with OpenCV 5.x first download the following files:
+# https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
+# https://huggingface.co/opencv/opencv_contribution/resolve/main/faster_rcnn_inception_v2_coco_2018_01_28/faster_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx
+
+# or for OpenCV 4.x first download and unpack the following files:
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
 # https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/faster_rcnn_inception_v2_coco_2018_01_28.pbtxt
 # http://download.tensorflow.org/models/object_detection/faster_rcnn_inception_v2_coco_2018_01_28.tar.gz
@@ -30,10 +34,16 @@ import cv2
 import argparse
 import sys
 import math
+import numpy as np
 
 ##########################################################################
 
 keep_processing = True
+
+# OpenCV 5.x only supports ONNX models, whilst OpenCV 4.x cannot load this
+# ONNX model - hence select which files to use based on the version in use
+
+use_onnx = (int(cv2.__version__.split(".")[0]) >= 5)
 
 # parse command line arguments for camera ID or video file, and Faster
 # R-CNN files
@@ -53,6 +63,12 @@ parser.add_argument(
     type=float,
     help="rescale image by this factor",
     default=1.0)
+parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
 parser.add_argument(
     "-fs",
     "--fullscreen",
@@ -81,15 +97,17 @@ parser.add_argument(
     "-cf",
     "--config_file",
     type=str,
-    help="network config",
+    help="network config (OpenCV 4.x only)",
     default='faster_rcnn_inception_v2_coco_2018_01_28.pbtxt')
 parser.add_argument(
     "-w",
     "--weights_file",
     type=str,
     help="network weights",
-    default="faster_rcnn_inception_v2_coco_2018_01_28/"
-            + "/frozen_inference_graph.pb")
+    default=("faster_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx"
+             if use_onnx else
+             "faster_rcnn_inception_v2_coco_2018_01_28"
+             + "/frozen_inference_graph.pb"))
 
 args = parser.parse_args()
 
@@ -213,6 +231,37 @@ def getOutputsNames(net):
     return [layersNames[i - 1] for i in net.getUnconnectedOutLayers()]
 
 ##########################################################################
+# Run the ONNX version of the network on an image and return the detections in
+# the same format as OpenCV 4.x, i.e. a 1 x 1 x N x 7 array with each row as
+# (0, class id, confidence, left, top, right, bottom) with positions 0 -> 1
+# net: an OpenCV DNN module network object
+# image: image to perform detection on
+# width, height: input size for the network
+
+
+def forward_onnx(net, image, width, height):
+    # N.B. this network takes 8-bit RGB images as input (not a float tensor)
+    rgb = cv2.cvtColor(cv2.resize(image, (width, height)), cv2.COLOR_BGR2RGB)
+    net.setInput(rgb[np.newaxis])
+    try:
+        boxes, scores, classes, num = net.forward(
+            ['detection_boxes:0', 'detection_scores:0',
+             'detection_classes:0', 'num_detections:0'])
+    except cv2.error as e:
+        # the CUDA backend of OpenCV 5.2 gives this error when there is nothing
+        # to detect in the image, so return no detections (else re-raise it)
+        if ('output.size() == count' not in str(e)):
+            raise
+        return np.zeros((1, 1, 0, 7), np.float32)
+
+    n = int(num.flatten()[0])
+    detections = np.zeros((1, 1, n, 7), np.float32)
+    detections[0, 0, :, 1] = classes.flatten()[:n] - 1
+    detections[0, 0, :, 2] = scores.flatten()[:n]
+    detections[0, 0, :, 3:7] = boxes.reshape(-1, 4)[:n, [1, 0, 3, 2]]
+    return detections
+
+##########################################################################
 
 # define video capture object
 
@@ -250,8 +299,11 @@ with open(classesFile, 'rt') as f:
 # load configuration and weight files for the model and load the network
 # using them
 
-net = cv2.dnn.readNet(args.config_file, args.weights_file)
-output_layer_names = getOutputsNames(net)
+if (use_onnx):
+    net = cv2.dnn.readNetFromONNX(args.weights_file)
+else:
+    net = cv2.dnn.readNet(args.config_file, args.weights_file)
+    output_layer_names = getOutputsNames(net)
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -285,6 +337,16 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
     # create window by name (as resizable)
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
 
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
+
     while (keep_processing):
 
         # start a timer (to see how long processing and display takes)
@@ -304,17 +366,20 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                 frame = cv2.resize(
                     frame, (0, 0), fx=args.rescale, fy=args.rescale)
 
-        # create a 4D tensor (OpenCV 'blob') from image frame (pixels not
-        # scaled, image resized)
-        tensor = cv2.dnn.blobFromImage(
-            frame, 1.0, (inpWidth, inpHeight), [
-                0, 0, 0], swapRB=False, crop=False)
+        if (use_onnx):
+            results = [forward_onnx(net, frame, inpWidth, inpHeight)]
+        else:
+            # create a 4D tensor (OpenCV 'blob') from image frame (pixels not
+            # scaled, image resized)
+            tensor = cv2.dnn.blobFromImage(
+                frame, 1.0, (inpWidth, inpHeight), [
+                    0, 0, 0], swapRB=True, crop=False)
 
-        # set the input to the CNN network
-        net.setInput(tensor)
+            # set the input to the CNN network
+            net.setInput(tensor)
 
-        # runs forward inference to get output of the final output layers
-        results = net.forward(output_layer_names)
+            # runs forward inference to get output of the final output layers
+            results = net.forward(output_layer_names)
 
         # remove the bounding boxes with low confidence
         confThreshold = cv2.getTrackbarPos(trackbarName, window_name) / 100

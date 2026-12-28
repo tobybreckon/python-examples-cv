@@ -44,7 +44,7 @@ parser.add_argument(
     "--set_resolution",
     type=int,
     nargs=2,
-    help='override default camera resolution as H W')
+    help='override default camera resolution as W H')
 parser.add_argument(
     "-ocl",
     "--opencl",
@@ -67,6 +67,23 @@ args = parser.parse_args()
 
 def nothing(x):
     pass
+
+
+#####################################################################
+
+# draw text on an image using the TrueType font support in OpenCV 5.x, which
+# allows characters beyond ASCII (e.g. × or °), or otherwise fall back to the
+# original (ASCII only) fonts in OpenCV 4.x (N.B. the built-in 5.x font has
+# no Greek letters, for which cv2.FontFace() can instead load a .ttf font file)
+
+
+def draw_text(image, text, position, colour, size=16):
+    if hasattr(cv2, 'FontFace'):
+        cv2.putText(image, text, position, colour, cv2.FontFace("sans"), size)
+    else:
+        text = text.replace('×', 'x')
+        cv2.putText(image, text, position,
+                    cv2.FONT_HERSHEY_SIMPLEX, size / 32, colour)
 
 
 #####################################################################
@@ -176,8 +193,15 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         label = ('Processing time: %.2f ms' % stop_t) + \
             (' (Framerate: %.2f fps' % (1000 / stop_t)) + ')'
-        cv2.putText(smoothed, label, (0, 15),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255))
+        draw_text(smoothed, label, (0, 15), (0, 0, 255))
+
+        # when sigma is not specified (= 0) then OpenCV calculates it from the
+        # neighbourhood size, N, as follows
+
+        sigma = 0.3 * ((smoothing_neighbourhood - 1) * 0.5 - 1) + 0.8
+        label = 'neighbourhood: %d × %d, sigma: %.2f' % (
+            smoothing_neighbourhood, smoothing_neighbourhood, sigma)
+        draw_text(smoothed, label, (0, 35), (0, 0, 255))
 
         # display image
 

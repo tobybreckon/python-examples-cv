@@ -131,7 +131,7 @@ parser.add_argument(
     "--set_resolution",
     type=int,
     nargs=2,
-    help='override default camera resolution as H W')
+    help='override default camera resolution as W H')
 parser.add_argument(
     "-fs",
     "--fullscreen",
@@ -167,7 +167,7 @@ except BaseException:
 # check versions to work around this bug in OpenCV 3.1
 # https://github.com/opencv/opencv/issues/6055
 
-(major, minor, _) = cv2.__version__.split(".")
+(major, minor) = cv2.__version__.split(".")[:2]
 if ((major == '3') and (minor == '1')):
     cv2.ocl.setUseOpenCL(False)
 

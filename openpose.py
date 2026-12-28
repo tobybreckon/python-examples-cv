@@ -20,6 +20,10 @@
 # using
 # https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/models/getModels.sh
 
+# OpenCV 5.x no longer supports Caffe models, so there we instead use the ONNX
+# format version from the models/ sub-directory of this repository (created
+# from the above using: models/convert_openpose_to_onnx.py)
+
 ##########################################################################
 
 import cv2
@@ -49,6 +53,12 @@ parser.add_argument(
     type=float,
     help="rescale image by this factor",
     default=1.0)
+parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
 parser.add_argument(
     "-fs",
     "--fullscreen",
@@ -122,10 +132,12 @@ POSE_PAIRS = [
 ##########################################################################
 
 # Load CNN model
-net = cv2.dnn.readNet(
-    "pose_iter_440000.caffemodel",
-    "pose_deploy_linevec.prototxt",
-    'caffe')
+if (int(cv2.__version__.split(".")[0]) >= 5):
+    net = cv2.dnn.readNetFromONNX("models/pose_iter_440000.onnx")
+else:
+    net = cv2.dnn.readNetFromCaffe(
+        "pose_deploy_linevec.prototxt",
+        "pose_iter_440000.caffemodel")
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -146,6 +158,16 @@ else:
 
 if (((args.video_file) and (cap.open(str(args.video_file))))
         or (cap.open(args.camera_to_use))):
+
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
 
     while (keep_processing):
 

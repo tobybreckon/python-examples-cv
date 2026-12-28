@@ -98,6 +98,9 @@ ENV/
 *.prototxt
 *.cfg
 *.weights
+*.onnx
+!models/*.onnx
+*.ply
 *.names
 *.avi
 *.jpg

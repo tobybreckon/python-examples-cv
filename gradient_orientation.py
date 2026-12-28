@@ -44,6 +44,12 @@ parser.add_argument(
     help="rescale image by this factor",
     default=1.0)
 parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
+parser.add_argument(
     'video_file',
     metavar='video_file',
     type=str,
@@ -59,6 +65,23 @@ args = parser.parse_args()
 
 def nothing(x):
     pass
+
+
+#####################################################################
+
+# draw text on an image using the TrueType font support in OpenCV 5.x, which
+# allows characters beyond ASCII (e.g. × or °), or otherwise fall back to the
+# original (ASCII only) fonts in OpenCV 4.x (N.B. the built-in 5.x font has
+# no Greek letters, for which cv2.FontFace() can instead load a .ttf font file)
+
+
+def draw_text(image, text, position, colour, size=16):
+    if hasattr(cv2, 'FontFace'):
+        cv2.putText(image, text, position, colour, cv2.FontFace("sans"), size)
+    else:
+        text = text.replace('°', ' deg.')
+        cv2.putText(image, text, position,
+                    cv2.FONT_HERSHEY_SIMPLEX, size / 32, colour)
 
 
 #####################################################################
@@ -131,6 +154,16 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         sigma,
         10,
         nothing)
+
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
 
     while (keep_processing):
 
@@ -210,6 +243,12 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         mask = cv2.inRange(angle, lower_threshold, upper_threshold)
         angle = cv2.bitwise_and(angle.astype(np.uint8), mask)
+
+        # label with range of angles shown
+
+        draw_text(angle, 'angle: %d° - %d°' % (lower_threshold,
+                                               upper_threshold),
+                  (5, 20), 255)
 
         # display images (as 8-bit)
 

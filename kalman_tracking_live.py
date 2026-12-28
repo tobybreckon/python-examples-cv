@@ -103,7 +103,8 @@ def center(points):
          points[2][1] +
          points[3][1]) /
         4.0)
-    return np.array([np.float32(x), np.float32(y)], np.float32)
+    # N.B. a 2x1 column vector, as OpenCV 5.x does not promote 1D arrays
+    return np.array([[x], [y]], np.float32)
 
 #####################################################################
 
@@ -199,6 +200,12 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         if (cap.isOpened):
             ret, frame = cap.read()
+
+            # when we reach the end of the video (file) exit cleanly
+
+            if (ret == 0):
+                keep_processing = False
+                continue
 
             # rescale if specified
 

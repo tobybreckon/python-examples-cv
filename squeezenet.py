@@ -19,10 +19,8 @@
 
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/classification_classes_ILSVRC2012.txt
 # -> classification_classes_ILSVRC2012.txt
-# https://github.com/forresti/SqueezeNet/raw/master/SqueezeNet_v1.1/squeezenet_v1.1.caffemodel
-# -> squeezenet_v1.1.caffemodel
-# https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/squeezenet_v1.1.prototxt
-# -> squeezenet_v1.1.prototxt
+# https://github.com/onnx/models/raw/main/validated/vision/classification/squeezenet/model/squeezenet1.1-7.onnx
+# -> squeezenet1.1-7.onnx
 
 ##########################################################################
 
@@ -125,10 +123,9 @@ with open("classification_classes_ILSVRC2012.txt", 'rt') as f:
 
 # Load CNN model
 
-net = cv2.dnn.readNet(
-    "squeezenet_v1.1.caffemodel",
-    "squeezenet_v1.1.prototxt",
-    'caffe')
+# (ONNX format, as OpenCV 5.x no longer supports Caffe models)
+
+net = cv2.dnn.readNetFromONNX("squeezenet1.1-7.onnx")
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -175,31 +172,35 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         #######################################################################
         # squeezenet:
-        #   model: "squeezenet_v1.1.caffemodel"
-        #   config: "squeezenet_v1.1.prototxt"
-        #   mean: [0, 0, 0]
-        #   scale: 1.0
-        #   width: 227
-        #   height: 227
-        #   rgb: false
+        #   model: "squeezenet1.1-7.onnx"
+        #   mean: [123.675, 116.28, 103.53]
+        #   scale: 1 / (255 * 0.226)
+        #   width: 224
+        #   height: 224
+        #   rgb: true
         #   classes: "classification_classes_ILSVRC2012.txt
         #######################################################################
 
         # create a 4D tensor "blob" from a frame.
 
+        # pre-processing: RGB channel order, normalised by ImageNet mean and
+        # (single, average) standard deviation
+
         blob = cv2.dnn.blobFromImage(
-            frame, scalefactor=1.0, size=(
-                227, 227), mean=[
-                0, 0, 0], swapRB=False, crop=False)
+            frame, scalefactor=1 / (255 * 0.226), size=(224, 224),
+            mean=[123.675, 116.28, 103.53], swapRB=True, crop=False)
 
         # Run forward inference on the model
 
         net.setInput(blob)
         out = net.forward()
 
-        # get class label with a highest score from final softmax() layer
+        # apply softmax() to network output, as not included in this model, and
+        # then get class label with a highest score
 
         out = out.flatten()
+        out = np.exp(out - np.max(out))
+        out = out / np.sum(out)
         classId = np.argmax(out)
         confidence = out[classId]
 

@@ -40,12 +40,18 @@ parser.add_argument(
     help="rescale image by this factor",
     default=1.0)
 parser.add_argument(
+    "--dis",
+    action='store_true',
+    help="use DIS optic flow (default: Farneback)")
+parser.add_argument(
     'video_file',
     metavar='video_file',
     type=str,
     nargs='?',
     help='specify optional video file')
 args = parser.parse_args()
+
+use_dis = args.dis   # use DIS optic flow (otherwise Farneback)
 
 #####################################################################
 
@@ -85,6 +91,13 @@ except BaseException:
 
     print("INFO: camera_stream class not found - camera input may be buffered")
     cap = cv2.VideoCapture()
+
+# set up Dense Inverse Search (DIS) optic flow [Kroeger et al., 2016]
+
+dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+
+print("f - fullscreen, x - exit")
+print("d - toggle between Farneback and DIS optic flow")
 
 # define display window name
 
@@ -141,13 +154,30 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         # parameters from example (OpenCV 3.2):
         # https://github.com/opencv/opencv/blob/master/samples/python/opt_flow.py
 
-        flow = cv2.calcOpticalFlowFarneback(
-            prevgray, gray, None, 0.5, 3, 15, 3, 5, 1.2, 0)
+        # or using Dense Inverse Search (DIS), which is generally faster
+
+        start_t = cv2.getTickCount()
+
+        if (use_dis):
+            method = 'DIS'
+            flow = dis.calc(prevgray, gray, None)
+        else:
+            method = 'Farneback'
+            flow = cv2.calcOpticalFlowFarneback(
+                prevgray, gray, None, 0.5, 3, 15, 3, 5, 1.2, 0)
         prevgray = gray
+
+        # stop the timer and convert to ms. (optic flow calculation only)
+
+        stop_t = ((cv2.getTickCount() - start_t) /
+                  cv2.getTickFrequency()) * 1000
 
         # display image with optic flow overlay
 
-        cv2.imshow(window_name, draw_flow(gray, flow))
+        output = draw_flow(gray, flow)
+        cv2.putText(output, '%s: %.2f ms' % (method, stop_t), (0, 15),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255))
+        cv2.imshow(window_name, output)
 
         # start the event loop - essential
 
@@ -167,6 +197,8 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                 window_name,
                 cv2.WND_PROP_FULLSCREEN,
                 cv2.WINDOW_FULLSCREEN)
+        elif (key == ord('d')):
+            use_dis = not (use_dis)
 
     # close all windows
 

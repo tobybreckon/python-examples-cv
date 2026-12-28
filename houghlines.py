@@ -170,7 +170,11 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         if not (use_probablistic_hough):
             lines = cv2.HoughLines(canny, 1, np.pi/180, 40)
             if lines is not None:
-                for rho, theta in lines[0]:
+
+                # draw the strongest line only - reshape() handles both the
+                # OpenCV 4.x and 5.x array layouts (and no lines found)
+
+                for rho, theta in lines.reshape(-1, 2)[:1]:
                     a = np.cos(theta)
                     b = np.sin(theta)
                     x0 = a*rho
@@ -190,9 +194,10 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
             max_line_gap = 10       # requires tuning
 
             lines = cv2.HoughLinesP(canny, 1, np.pi/180, 10,
-                                    min_line_length, max_line_gap)
+                                    minLineLength=min_line_length,
+                                    maxLineGap=max_line_gap)
             if lines is not None:
-                for x1, y1, x2, y2 in lines[0]:
+                for x1, y1, x2, y2 in lines.reshape(-1, 4)[:1]:
                     cv2.line(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
 
         # display image

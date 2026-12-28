@@ -16,7 +16,11 @@
 # This code: significant portions based on the example available at:
 # https://github.com/opencv/opencv/blob/master/samples/dnn/mask_rcnn.py
 
-# To use first download and unpack the following files:
+# To use with OpenCV 5.x first download the following files:
+# https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
+# https://huggingface.co/opencv/opencv_contribution/resolve/main/mask_rcnn_inception_v2_coco_2018_01_28/mask_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx
+
+# or for OpenCV 4.x first download and unpack the following files:
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
 # http://download.tensorflow.org/models/object_detection/mask_rcnn_inception_v2_coco_2018_01_28.tar.gz
 # https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/mask_rcnn_inception_v2_coco_2018_01_28.pbtxt
@@ -35,6 +39,11 @@ import numpy as np
 
 keep_processing = True
 colors = None
+
+# OpenCV 5.x only supports ONNX models, whilst OpenCV 4.x cannot load this
+# ONNX model - hence select which files to use based on the version in use
+
+use_onnx = (int(cv2.__version__.split(".")[0]) >= 5)
 
 # parse command line arguments for camera ID or video file, and Mask
 # R-CNN files
@@ -82,15 +91,17 @@ parser.add_argument(
     "-cf",
     "--config_file",
     type=str,
-    help="network config",
+    help="network config (OpenCV 4.x only)",
     default='mask_rcnn_inception_v2_coco_2018_01_28.pbtxt')
 parser.add_argument(
     "-w",
     "--weights_file",
     type=str,
     help="network weights",
-    default="mask_rcnn_inception_v2_coco_2018_01_28/"
-            + "/frozen_inference_graph.pb")
+    default=("mask_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx"
+             if use_onnx else
+             "mask_rcnn_inception_v2_coco_2018_01_28"
+             + "/frozen_inference_graph.pb"))
 
 args = parser.parse_args()
 
@@ -141,6 +152,33 @@ def drawPred(image, class_name, confidence, left, top, right, bottom, colour):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.75, (0, 0, 0), 1)
 
 ##########################################################################
+# Run the ONNX version of the network on an image and return the detections in
+# the same format as OpenCV 4.x, i.e. a 1 x 1 x N x 7 array with each row as
+# (0, class id, confidence, left, top, right, bottom) with positions 0 -> 1
+# net: an OpenCV DNN module network object
+# image: image to perform detection on
+# width, height: input size for the network
+# (also returns masks as an N x 1 x h x w array)
+
+
+def forward_onnx(net, image, width, height):
+    # N.B. this network takes 8-bit RGB images as input (not a float tensor)
+    rgb = cv2.cvtColor(cv2.resize(image, (width, height)), cv2.COLOR_BGR2RGB)
+    net.setInput(rgb[np.newaxis])
+    boxes, scores, classes, num, masks = net.forward(
+        ['detection_boxes:0', 'detection_scores:0',
+         'detection_classes:0', 'num_detections:0',
+         'detection_masks:0'])
+
+    n = int(num.flatten()[0])
+    detections = np.zeros((1, 1, n, 7), np.float32)
+    detections[0, 0, :, 1] = classes.flatten()[:n] - 1
+    detections[0, 0, :, 2] = scores.flatten()[:n]
+    detections[0, 0, :, 3:7] = boxes.reshape(-1, 4)[:n, [1, 0, 3, 2]]
+    masks = masks.reshape(-1, 1, *masks.shape[-2:])[:n]
+    return (detections, masks)
+
+##########################################################################
 
 # define video capture object
 
@@ -177,7 +215,10 @@ with open(classesFile, 'rt') as f:
 # load configuration and weight files for the model and load the network
 # using them
 
-net = cv2.dnn.readNet(args.config_file, args.weights_file)
+if (use_onnx):
+    net = cv2.dnn.readNetFromONNX(args.weights_file)
+else:
+    net = cv2.dnn.readNet(args.config_file, args.weights_file)
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -234,23 +275,27 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         frameH = frame.shape[0]
         frameW = frame.shape[1]
 
-        # create a 4D tensor (OpenCV 'blob') from image frame (pixels not
-        # scaled, image resized)
-        tensor = cv2.dnn.blobFromImage(
-            frame, 1.0, (inpWidth, inpHeight), [0, 0, 0],
-            swapRB=True, crop=False)
+        if (use_onnx):
+            boxes, masks = forward_onnx(net, frame, inpWidth, inpHeight)
+        else:
+            # create a 4D tensor (OpenCV 'blob') from image frame (pixels not
+            # scaled, image resized)
+            tensor = cv2.dnn.blobFromImage(
+                frame, 1.0, (inpWidth, inpHeight), [0, 0, 0],
+                swapRB=True, crop=False)
 
-        # set the input to the CNN network
-        net.setInput(tensor)
+            # set the input to the CNN network
+            net.setInput(tensor)
 
-        # runs forward inference to get output of the final output layers
-        boxes, masks = net.forward(['detection_out_final', 'detection_masks'])
+            # runs forward inference to get output of final output layers
+            boxes, masks = net.forward(
+                ['detection_out_final', 'detection_masks'])
 
         # get confidence threshold from trackbar
         confThreshold = cv2.getTrackbarPos(trackbarName, window_name) / 100
 
         # get number of classes detected and number of detections
-        numClasses = masks.shape[1]
+        numClasses = len(classes)
         numDetections = boxes.shape[2]
 
         # draw segmentation - first generate colours if needed
@@ -291,13 +336,13 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                          left, top, right, bottom, (0, 255, 0))
 
                 # **** draw object instance mask
-                # get mask, re-size from 28x28 to size of bounding box
-                # then theshold at 0.5
+                # get mask (N.B. ONNX returns mask of detected class only),
+                # re-size to size of bounding box then theshold at 0.5
 
-                classMask = mask[classId]
+                classMask = mask[0] if use_onnx else mask[classId]
                 classMask = cv2.resize(classMask,
                                        (right - left + 1, bottom - top + 1),
-                                       cv2.INTER_CUBIC)
+                                       interpolation=cv2.INTER_CUBIC)
                 mask = (classMask > 0.5)
 
                 roi = frame[top:bottom+1, left:right+1][mask]

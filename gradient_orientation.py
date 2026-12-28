@@ -63,6 +63,23 @@ def nothing(x):
 
 #####################################################################
 
+# draw text on an image using the TrueType font support in OpenCV 5.x, which
+# allows characters beyond ASCII (e.g. × or °), or otherwise fall back to the
+# original (ASCII only) fonts in OpenCV 4.x (N.B. the built-in 5.x font has
+# no Greek letters, for which cv2.FontFace() can instead load a .ttf font file)
+
+
+def draw_text(image, text, position, colour, size=16):
+    if hasattr(cv2, 'FontFace'):
+        cv2.putText(image, text, position, colour, cv2.FontFace("sans"), size)
+    else:
+        text = text.replace('°', ' deg.')
+        cv2.putText(image, text, position,
+                    cv2.FONT_HERSHEY_SIMPLEX, size / 32, colour)
+
+
+#####################################################################
+
 # define video capture object
 
 try:
@@ -210,6 +227,12 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         mask = cv2.inRange(angle, lower_threshold, upper_threshold)
         angle = cv2.bitwise_and(angle.astype(np.uint8), mask)
+
+        # label with range of angles shown
+
+        draw_text(angle, 'angle: %d° - %d°' % (lower_threshold,
+                                               upper_threshold),
+                  (5, 20), 255)
 
         # display images (as 8-bit)
 

@@ -228,8 +228,8 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
             for qi, q in enumerate(found):
                 if ri != qi and inside(r, q):
                     break
-                else:
-                    found_filtered.append(r)
+            else:  # i.e. r is not inside any other detection
+                found_filtered.append(r)
 
         draw_detections(frame, found_filtered, 3)
 

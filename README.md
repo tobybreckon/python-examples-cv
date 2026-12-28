@@ -5,7 +5,7 @@ at [Durham University](http://www.durham.ac.uk) (UK) by [Prof. Toby Breckon](htt
 
 ![Python - PEP8](https://github.com/tobybreckon/python-examples-cv/workflows/Python%20-%20PEP8/badge.svg)
 
-All tested with [OpenCV](http://www.opencv.org) 3.x / 4.x and Python 3.x.
+All tested with [OpenCV](http://www.opencv.org) 4.x / 5.x and Python 3.x.
 
 ```
 # Example : <................................> processing from a video file
@@ -64,6 +64,8 @@ optional arguments:
 For several of the demos that largely rely on effective demonstration using just a single output window - press the _"f"_ key to run fullscreen. In all examples press _"x"_ to exit.
 
 Use script ```sh download-models.sh``` to download CNN model files associated with some examples.
+
+OpenCV 5.x only supports CNN models in [ONNX](https://onnx.ai/) format (i.e. no Caffe, Darknet or TensorFlow support). The download script provides ONNX versions for all examples except ```openpose.py```, for which it is provided in the [models](models/) sub-directory (as created by ```models/convert_openpose_to_onnx.py```).
 
 ---
 

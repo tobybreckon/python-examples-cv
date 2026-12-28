@@ -62,8 +62,8 @@ import logging
 # handle older versions of OpenCV (that had a different constuctor
 # prototype for cv2.VideoCapture() it appears) semi-gracefully
 
-(majorCV, minorCV, _) = cv2.__version__.split(".")
-if ((majorCV <= '3') and (minorCV <= '4')):
+(majorCV, minorCV) = cv2.__version__.split(".")[:2]
+if ((int(majorCV), int(minorCV)) < (3, 4)):
     raise NameError('OpenCV version < 3.4,'
                     + ' not compatible with CameraVideoStream()')
 

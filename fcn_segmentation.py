@@ -18,8 +18,7 @@
 
 # To use download the following files:
 
-# http://dl.caffe.berkeleyvision.org/fcn8s-heavy-pascal.caffemodel
-# https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/fcn8s-heavy-pascal.prototxt
+# https://github.com/onnx/models/raw/main/validated/vision/object_detection_segmentation/fcn/model/fcn-resnet50-11.onnx
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_pascal_voc.txt
 
 ##########################################################################
@@ -173,10 +172,10 @@ classes.insert(0, "background")  # insery a background class as 0
 
 # Load CNN model
 
-net = cv2.dnn.readNet(
-    "fcn8s-heavy-pascal.caffemodel",
-    "fcn8s-heavy-pascal.prototxt",
-    'caffe')
+# (ONNX format, as OpenCV 5.x no longer supports Caffe models - here FCN with
+# a ResNet-50 backbone)
+
+net = cv2.dnn.readNetFromONNX("fcn-resnet50-11.onnx")
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -230,29 +229,29 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         #######################################################################
         # FCN Segmentation:
-        # model: "fcn8s-heavy-pascal.caffemodel"
-        # config: "fcn8s-heavy-pascal.prototxt"
-        # mean: [0, 0, 0]
-        # scale: 1.0
+        # model: "fcn-resnet50-11.onnx"
+        # mean: [123.675, 116.28, 103.53]
+        # scale: 1 / (255 * 0.226)
         # width: 500
         # height: 500
-        # rgb: false
+        # rgb: true
         #
         # classes: object_detection_classes_pascal_voc.txt
         #######################################################################
 
         # create a 4D tensor "blob" from a frame.
 
+        # pre-processing: RGB channel order, normalised by ImageNet mean and
+        # (single, average) standard deviation
+
         blob = cv2.dnn.blobFromImage(
-                                     frame, scalefactor=1.0,
-                                     size=(500, 500), mean=[0, 0, 0],
-                                     swapRB=False, crop=False
-                                    )
+            frame, scalefactor=1 / (255 * 0.226), size=(500, 500),
+            mean=[123.675, 116.28, 103.53], swapRB=True, crop=False)
 
         # Run forward inference on the model
 
         net.setInput(blob)
-        result = net.forward()
+        result = net.forward('out')
 
         numClasses = result.shape[1]
         height = result.shape[2]

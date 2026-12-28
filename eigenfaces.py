@@ -261,6 +261,22 @@ def find_matching_face(
 
 ##########################################################################
 
+# draw text on an image using the TrueType font support in OpenCV 5.x, which
+# allows characters beyond ASCII (e.g. é or ü), or otherwise fall back to the
+# original (ASCII only) fonts in OpenCV 4.x (N.B. the built-in 5.x font has
+# no Greek letters, for which cv2.FontFace() can instead load a .ttf font file)
+
+
+def draw_text(image, text, position, colour, size=16):
+    if hasattr(cv2, 'FontFace'):
+        cv2.putText(image, text, position, colour, cv2.FontFace("sans"), size)
+    else:
+        text = text.encode('ascii', 'replace').decode()
+        cv2.putText(image, text, position,
+                    cv2.FONT_HERSHEY_SIMPLEX, size / 32, colour)
+
+##########################################################################
+
 # define video capture object
 
 
@@ -320,6 +336,12 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         if (cap.isOpened):
             ret, frame = cap.read()
 
+            # when we reach the end of the video (file) exit cleanly
+
+            if (ret == 0):
+                keep_processing = False
+                continue
+
             # rescale if specified
 
             if (args.rescale != 1.0):
@@ -368,10 +390,9 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
             # show best match / display name and Mahalanobis distance for best
             # match
 
-            cv2.putText(frame, names[face_index] +
-                        ": " +
-                        str(round(face_distance, 2)), (x, y + h + 10),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0))
+            draw_text(frame, names[face_index] + ": " +
+                      str(round(face_distance, 2)), (x, y + h + 15),
+                      (0, 255, 0))
 
             # display stored equalizeHist version side-by-side
 

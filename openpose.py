@@ -20,6 +20,10 @@
 # using
 # https://github.com/CMU-Perceptual-Computing-Lab/openpose/blob/master/models/getModels.sh
 
+# OpenCV 5.x no longer supports Caffe models, so there we instead use the ONNX
+# format version from the models/ sub-directory of this repository (created
+# from the above using: models/convert_openpose_to_onnx.py)
+
 ##########################################################################
 
 import cv2
@@ -122,10 +126,12 @@ POSE_PAIRS = [
 ##########################################################################
 
 # Load CNN model
-net = cv2.dnn.readNet(
-    "pose_iter_440000.caffemodel",
-    "pose_deploy_linevec.prototxt",
-    'caffe')
+if (int(cv2.__version__.split(".")[0]) >= 5):
+    net = cv2.dnn.readNetFromONNX("models/pose_iter_440000.onnx")
+else:
+    net = cv2.dnn.readNetFromCaffe(
+        "pose_deploy_linevec.prototxt",
+        "pose_iter_440000.caffemodel")
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 

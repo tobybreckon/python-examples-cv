@@ -21,13 +21,19 @@
 # Tobias Weyand, Marco Andreetto, Hartwig Adam
 # research paper: https://arxiv.org/abs/1704.04861
 
-# requires Caffe network model files (.prototxt / .caffemodel) downloaded from:
+# with OpenCV 5.x requires ONNX model file (trained on COCO) downloaded from:
+# https://huggingface.co/opencv/opencv_contribution/resolve/main/ssd_mobilenet_v1_coco_2017_11_17/ssd_mobilenet_v1_coco_2017_11_17_2026jul.onnx
+# https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
+
+# with OpenCV 4.x requires Caffe network model files (.prototxt / .caffemodel),
+# (trained on PASCAL VOC) downloaded from:
 # https://github.com/chuanqi305/MobileNet-SSD/
 
 #####################################################################
 
 import cv2
 import argparse
+import numpy as np
 import sys
 import math
 
@@ -61,7 +67,15 @@ parser.add_argument(
     help='specify optional video file')
 args = parser.parse_args()
 
-cnn_model_to_load = "MobileNetSSD_deploy"
+# OpenCV 5.x only supports ONNX models, whilst OpenCV 4.x cannot load this
+# ONNX model - hence select which files to use based on the version in use
+
+use_onnx = (int(cv2.__version__.split(".")[0]) >= 5)
+
+if (use_onnx):
+    cnn_model_to_load = "ssd_mobilenet_v1_coco_2017_11_17_2026jul"
+else:
+    cnn_model_to_load = "MobileNetSSD_deploy"
 
 #####################################################################
 
@@ -69,6 +83,30 @@ cnn_model_to_load = "MobileNetSSD_deploy"
 def trackbar_callback(pos):
     global confidence_threshold
     confidence_threshold = pos / 100.0
+
+#####################################################################
+# Run the ONNX version of the network on an image and return the detections in
+# the same format as OpenCV 4.x, i.e. a 1 x 1 x N x 7 array with each row as
+# (0, class id, confidence, left, top, right, bottom) with positions 0 -> 1
+# net: an OpenCV DNN module network object
+# image: image to perform detection on
+# width, height: input size for the network
+
+
+def forward_onnx(net, image, width, height):
+    # N.B. this network takes 8-bit RGB images as input (not a float tensor)
+    rgb = cv2.cvtColor(cv2.resize(image, (width, height)), cv2.COLOR_BGR2RGB)
+    net.setInput(rgb[np.newaxis])
+    boxes, scores, classes, num = net.forward(
+        ['detection_boxes:0', 'detection_scores:0',
+         'detection_classes:0', 'num_detections:0'])
+
+    n = int(num.flatten()[0])
+    detections = np.zeros((1, 1, n, 7), np.float32)
+    detections[0, 0, :, 1] = classes.flatten()[:n]
+    detections[0, 0, :, 2] = scores.flatten()[:n]
+    detections[0, 0, :, 3:7] = boxes.reshape(-1, 4)[:n, [1, 0, 3, 2]]
+    return detections
 
 #####################################################################
 
@@ -110,15 +148,17 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
     cv2.createTrackbar('Confidence threshold, %', window_name, int(
         confidence_threshold * 100), 99, trackbar_callback)
 
-    # init CNN model - here from Caffe, although OpenCV can import from
-    # mosyt deep learning templates
+    # init CNN model - from ONNX (OpenCV 5.x) or Caffe (OpenCV 4.x)
 
-    net = cv2.dnn.readNetFromCaffe(
-        cnn_model_to_load + ".prototxt",
-        cnn_model_to_load + ".caffemodel")
+    if (use_onnx):
+        net = cv2.dnn.readNetFromONNX(cnn_model_to_load + ".onnx")
+    else:
+        net = cv2.dnn.readNetFromCaffe(
+            cnn_model_to_load + ".prototxt",
+            cnn_model_to_load + ".caffemodel")
 
-# provide mappings from class numbers to string labels - these are the
-# PASCAL VOC classees
+    # provide mappings from class numbers to string labels - these are the
+    # PASCAL VOC classees (or replaced by the COCO classes if using ONNX)
 
     classNames = {0: 'background',
                   1: 'aeroplane', 2: 'bicycle', 3: 'bird', 4: 'boat',
@@ -126,6 +166,10 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                   10: 'cow', 11: 'diningtable', 12: 'dog', 13: 'horse',
                   14: 'motorbike', 15: 'person', 16: 'pottedplant',
                   17: 'sheep', 18: 'sofa', 19: 'train', 20: 'tvmonitor'}
+
+    if (use_onnx):
+        with open("object_detection_classes_coco.txt", 'rt') as f:
+            classNames = dict(enumerate(f.read().splitlines(), start=1))
 
     while (keep_processing):
 
@@ -169,24 +213,32 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
         inHeight = 300                     # network input height
         inScaleFactor = 0.007843           # input scale factor
 
-        blob = cv2.dnn.blobFromImage(
-            frame,
-            inScaleFactor,
-            (inWidth,
-             inHeight),
-            (meanChannelVal,
-             meanChannelVal,
-             meanChannelVal),
-            swapRBchannels,
-            crop)
+        if (use_onnx):
 
-        # set this transformed image -> tensor blob as the network input
+            # N.B. for the ONNX model these steps are inside the network
 
-        net.setInput(blob)
+            detections = forward_onnx(net, frame, inWidth, inHeight)
 
-        # perform forward inference on the network
+        else:
 
-        detections = net.forward()
+            blob = cv2.dnn.blobFromImage(
+                frame,
+                inScaleFactor,
+                (inWidth,
+                 inHeight),
+                (meanChannelVal,
+                 meanChannelVal,
+                 meanChannelVal),
+                swapRBchannels,
+                crop)
+
+            # set this transformed image -> tensor blob as the network input
+
+            net.setInput(blob)
+
+            # perform forward inference on the network
+
+            detections = net.forward()
 
         # process the detections from the CNN to give bounding boxes
         # i.e. for each detection returned from the network

@@ -63,7 +63,7 @@ optional arguments:
 
 For several of the demos that largely rely on effective demonstration using just a single output window - press the _"f"_ key to run fullscreen. In all examples press _"x"_ to exit.
 
-Use script ```sh download-models.sh``` to download CNN model files associated with some examples.
+Use script ```bash download-models.sh``` to download CNN model files associated with some examples (works on Linux, macOS and Windows Subsystem for Linux (WSL)).
 
 OpenCV 5.x only supports CNN models in [ONNX](https://onnx.ai/) format (i.e. no Caffe, Darknet or TensorFlow support). The download script provides ONNX versions for all examples except ```openpose.py```, for which it is provided in the [models](models/) sub-directory (as created by ```models/convert_openpose_to_onnx.py```). The same sub-directory also contains versions of some of these models that can run on the GPU with OpenCV 5.x.
 

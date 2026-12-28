@@ -1,6 +1,17 @@
+#!/usr/bin/env bash
+
 ################################################################################
 
 # multi model file downloader - (c) 2021 Toby Breckon, Durham University, UK
+
+################################################################################
+
+# works on Linux (inc. Ubuntu), Windows Subsystem for Linux (WSL) and macOS
+
+# this script needs bash, so switch to it if started using another shell
+# (e.g. "sh download-models.sh" on Ubuntu, where sh is not bash)
+
+[ -n "$BASH_VERSION" ] || exec bash "$0" "$@"
 
 ################################################################################
 
@@ -71,7 +82,7 @@ MD5SUMS=( "4fdfb6d202e9d8e65da14c78b604af95  classification_classes_ILSVRC2012.t
 ################################################################################
 
 DIR_LOCAL_TARGET=/tmp/python-examples-cv-models
-PWD_SCRIPT=`pwd`
+PWD_SCRIPT=$(pwd)
 
 ################################################################################
 
@@ -81,51 +92,75 @@ set -e
 
 # check for required commands to download and md5 check
 
-(command -v curl | grep curl > /dev/null) ||
-  (echo "Error: curl command not found, cannot download.")
+for COMMAND in curl tar; do
+  if ! command -v $COMMAND > /dev/null; then
+    echo "Error: $COMMAND command not found, cannot download."
+    exit 1
+  fi
+done
 
-  (command -v md5sum | grep md5sum > /dev/null) ||
-    (echo "Error: md5sum command not found, cannot verify files.")
+# (Linux has md5sum, but macOS may only have the md5 command instead)
 
+if command -v md5sum > /dev/null; then
+  get_md5() { md5sum < "$1" | cut -d ' ' -f 1; }
+elif command -v md5 > /dev/null; then
+  get_md5() { md5 -q "$1"; }
+else
+  echo "Error: md5sum / md5 command not found, cannot verify files."
+  exit 1
+fi
 
 ################################################################################
 
 # Download - perform download of each model
 
-mkdir -p $DIR_LOCAL_TARGET
-cd $DIR_LOCAL_TARGET
+mkdir -p "$DIR_LOCAL_TARGET"
+cd "$DIR_LOCAL_TARGET"
 
-for URL in ${MODELS[@]}; do
+for URL in "${MODELS[@]}"; do
   echo
-  echo "Downloading ... " $URL " -> " $DIR_LOCAL_TARGET/
-  curl -L -k -O --remote-name $URL
+  echo "Downloading ... $URL -> $DIR_LOCAL_TARGET/"
+  # (output via the shell, as on some Linux systems the security settings only
+  # allow curl itself to write to a limited set of directories)
+  curl -L -k "$URL" > "$(basename "$URL")"
 done
 
 # un-tar/gz any models that need this
 
-for GZT in `ls *tar.gz`; do
-  tar -xzf $GZT
-  rm $GZT
+for GZT in *.tar.gz; do
+  tar -xzf "$GZT"
+  rm "$GZT"
 done
-
-cd $PWD_SCRIPT
 
 ################################################################################
 
 # Post Download - check md5sum
 
-cd $DIR_LOCAL_TARGET
 echo
 echo "Performing MD5 file verification checks ..."
-printf '%s\n' "${MD5SUMS[@]}" > md5sums.txt
-md5sum -c md5sums.txt
-rm -f md5sums.txt
+
+FAILED=0
+for ENTRY in "${MD5SUMS[@]}"; do
+  MD5=${ENTRY%% *}      # text before the first space
+  FILE=${ENTRY##* }     # text after the last space
+  if [ -f "$FILE" ] && [ "$(get_md5 "$FILE")" = "$MD5" ]; then
+    echo "$FILE: OK"
+  else
+    echo "$FILE: FAILED"
+    FAILED=$((FAILED + 1))
+  fi
+done
+
+if [ $FAILED -gt 0 ]; then
+  echo "Error: $FAILED file(s) missing or did not match, please try again."
+  exit 1
+fi
 
 # Post Download - link all files to current directory
 
-cd $PWD_SCRIPT
+cd "$PWD_SCRIPT"
 echo
 echo "Linking files to current directory ..."
-ln -sfv $DIR_LOCAL_TARGET/* .
+ln -sfv "$DIR_LOCAL_TARGET"/* .
 
 ################################################################################

@@ -1,0 +1,4 @@
+# always use Linux / macOS line endings for shell scripts (inc. on Windows, as
+# otherwise they will not run under Windows Subsystem for Linux)
+
+*.sh text eol=lf

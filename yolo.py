@@ -22,6 +22,9 @@
 
 # To use first download the following files:
 
+# https://pjreddie.com/media/files/yolov3.weights (OpenCV 4.x)
+# https://github.com/pjreddie/darknet/blob/master/cfg/yolov3.cfg?raw=true (4.x)
+# (OpenCV 5.x):
 # https://huggingface.co/opencv/opencv_contribution/resolve/main/yolov3/yolov3.onnx
 # https://github.com/pjreddie/darknet/blob/master/data/coco.names?raw=true
 
@@ -65,7 +68,7 @@ parser.add_argument(
     "--set_resolution",
     type=int,
     nargs=2,
-    help='override default camera resolution as H W')
+    help='override default camera resolution as W H')
 parser.add_argument(
     "-fs",
     "--fullscreen",
@@ -101,12 +104,25 @@ parser.add_argument(
     "-w",
     "--weights_file",
     type=str,
-    help="network weights (ONNX format, default: as per model variant)")
+    help="network weights (default: as per model variant)")
+parser.add_argument(
+    "-cf",
+    "--config_file",
+    type=str,
+    help="network config (only for yolov3 with OpenCV 4.x)",
+    default='yolov3.cfg')
 
 args = parser.parse_args()
 
+# OpenCV 5.x no longer supports Darknet (.cfg / .weights) models, hence use
+# ONNX format for YOLOv3 instead (YOLOX is always in ONNX format)
+
+use_darknet = ((args.model == 'yolov3')
+               and (int(cv2.__version__.split(".")[0]) < 5))
+
 if (args.weights_file is None):
-    args.weights_file = {'yolov3': 'yolov3.onnx',
+    args.weights_file = {'yolov3': ('yolov3.weights' if use_darknet
+                                    else 'yolov3.onnx'),
                          'yolox': 'object_detection_yolox_2022nov.onnx'
                          }[args.model]
 
@@ -227,7 +243,15 @@ def forward_yolov3(net, image):
     net.setInput(tensor)
 
     # runs forward inference to get output of the final output layers
-    return net.forward(['boxes', 'confs'])
+    if not (use_darknet):
+        return net.forward(['boxes', 'confs'])
+
+    # Darknet version: each detection is (centre x, centre y, width, height,
+    # objectness, class scores ...) so convert box centre + size to corners
+    detections = np.vstack(net.forward(net.getUnconnectedOutLayersNames()))
+    centre, box_size = detections[:, 0:2], detections[:, 2:4]
+    boxes = np.hstack((centre - box_size / 2, centre + box_size / 2))
+    return [boxes, detections[:, 5:]]
 
 ##########################################################################
 # Run YOLOX on an image, returning [boxes, class scores] as per YOLOv3 above
@@ -302,10 +326,12 @@ classes = None
 with open(classesFile, 'rt') as f:
     classes = f.read().rstrip('\n').split('\n')
 
-# load the network from file (ONNX format, as OpenCV 5.x no longer supports
-# Darknet .cfg / .weights models)
+# load the network from file
 
-net = cv2.dnn.readNetFromONNX(args.weights_file)
+if (use_darknet):
+    net = cv2.dnn.readNetFromDarknet(args.config_file, args.weights_file)
+else:
+    net = cv2.dnn.readNetFromONNX(args.weights_file)
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 

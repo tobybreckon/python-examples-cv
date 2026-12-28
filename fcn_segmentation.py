@@ -18,6 +18,11 @@
 
 # To use download the following files:
 
+# OpenCV 4.x:
+# http://dl.caffe.berkeleyvision.org/fcn8s-heavy-pascal.caffemodel
+# https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/fcn8s-heavy-pascal.prototxt
+
+# OpenCV 5.x (as Caffe models are no longer supported):
 # https://github.com/onnx/models/raw/main/validated/vision/object_detection_segmentation/fcn/model/fcn-resnet50-11.onnx
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_pascal_voc.txt
 
@@ -117,6 +122,12 @@ parser.add_argument(
     help="rescale image by this factor",
     default=1.0)
 parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
+parser.add_argument(
     "-fs",
     "--fullscreen",
     action='store_true',
@@ -172,10 +183,18 @@ classes.insert(0, "background")  # insery a background class as 0
 
 # Load CNN model
 
-# (ONNX format, as OpenCV 5.x no longer supports Caffe models - here FCN with
-# a ResNet-50 backbone)
+# OpenCV 5.x no longer supports Caffe models, hence use an ONNX format model
+# instead (here FCN with a ResNet-50 backbone)
 
-net = cv2.dnn.readNetFromONNX("fcn-resnet50-11.onnx")
+use_onnx = (int(cv2.__version__.split(".")[0]) >= 5)
+
+if (use_onnx):
+    net = cv2.dnn.readNetFromONNX("fcn-resnet50-11.onnx")
+else:
+    net = cv2.dnn.readNet(
+        "fcn8s-heavy-pascal.caffemodel",
+        "fcn8s-heavy-pascal.prototxt",
+        'caffe')
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
@@ -200,6 +219,16 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
     # create window by name (as resizable)
 
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
 
     while (keep_processing):
 
@@ -229,29 +258,43 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
         #######################################################################
         # FCN Segmentation:
-        # model: "fcn-resnet50-11.onnx"
+        # model: "fcn-resnet50-11.onnx" (OpenCV 5.x)
         # mean: [123.675, 116.28, 103.53]
         # scale: 1 / (255 * 0.226)
         # width: 500
         # height: 500
         # rgb: true
         #
+        # model: "fcn8s-heavy-pascal.caffemodel" (OpenCV 4.x)
+        # config: "fcn8s-heavy-pascal.prototxt"
+        # mean: [0, 0, 0]
+        # scale: 1.0
+        # width: 500
+        # height: 500
+        # rgb: false
+        #
         # classes: object_detection_classes_pascal_voc.txt
         #######################################################################
 
         # create a 4D tensor "blob" from a frame.
 
-        # pre-processing: RGB channel order, normalised by ImageNet mean and
-        # (single, average) standard deviation
+        if (use_onnx):
 
-        blob = cv2.dnn.blobFromImage(
-            frame, scalefactor=1 / (255 * 0.226), size=(500, 500),
-            mean=[123.675, 116.28, 103.53], swapRB=True, crop=False)
+            # pre-processing: RGB channel order, normalised by ImageNet mean
+            # and (single, average) standard deviation
+
+            blob = cv2.dnn.blobFromImage(
+                frame, scalefactor=1 / (255 * 0.226), size=(500, 500),
+                mean=[123.675, 116.28, 103.53], swapRB=True, crop=False)
+        else:
+            blob = cv2.dnn.blobFromImage(
+                frame, scalefactor=1.0, size=(500, 500), mean=[0, 0, 0],
+                swapRB=False, crop=False)
 
         # Run forward inference on the model
 
         net.setInput(blob)
-        result = net.forward('out')
+        result = net.forward('out') if use_onnx else net.forward()
 
         numClasses = result.shape[1]
         height = result.shape[2]

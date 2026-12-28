@@ -6,7 +6,9 @@
 
 # models and associated files for automated download
 
-MODELS=(  https://huggingface.co/opencv/opencv_contribution/resolve/main/yolov3/yolov3.onnx
+MODELS=(  https://pjreddie.com/media/files/yolov3.weights
+          https://raw.githubusercontent.com/AlexeyAB/darknet/master/cfg/yolov3.cfg
+          https://huggingface.co/opencv/opencv_contribution/resolve/main/yolov3/yolov3.onnx
           https://raw.githubusercontent.com/AlexeyAB/darknet/master/data/coco.names
           https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/classification_classes_ILSVRC2012.txt
           https://github.com/onnx/models/raw/main/validated/vision/classification/squeezenet/model/squeezenet1.1-7.onnx
@@ -20,6 +22,8 @@ MODELS=(  https://huggingface.co/opencv/opencv_contribution/resolve/main/yolov3/
           https://raw.githubusercontent.com/opencv/opencv/master/data/lbpcascades/lbpcascade_frontalface_improved.xml
           http://download.tensorflow.org/models/object_detection/mask_rcnn_inception_v2_coco_2018_01_28.tar.gz
           https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/mask_rcnn_inception_v2_coco_2018_01_28.pbtxt
+          http://dl.caffe.berkeleyvision.org/fcn8s-heavy-pascal.caffemodel
+          https://raw.githubusercontent.com/opencv/opencv_extra/master/testdata/dnn/fcn8s-heavy-pascal.prototxt
           https://github.com/onnx/models/raw/main/validated/vision/object_detection_segmentation/fcn/model/fcn-resnet50-11.onnx
           https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_pascal_voc.txt
           https://raw.githubusercontent.com/PINTO0309/MobileNet-SSD-RealSense/master/caffemodel/MobileNetSSD/MobileNetSSD_deploy.caffemodel
@@ -48,6 +52,10 @@ MD5SUMS=( "4fdfb6d202e9d8e65da14c78b604af95  classification_classes_ILSVRC2012.t
           "5ae5d62183cfb6f6d3ac109359d06a1b  object_detection_classes_pascal_voc.txt"
           "8bed6fa43361685f4c78f1c084be7775  MobileNetSSD_deploy.caffemodel"
           "aa2a13fe1fba2c3b7e067067a6749e7e  MobileNetSSD_deploy.prototxt"
+          "5d442b0e550e6c640068e7e15e498599  yolov3.cfg"
+          "c84e5b99d0e52cd466ae710cadf6d84c  yolov3.weights"
+          "c03b2953ebd846c270da1a8e8f200c09  fcn8s-heavy-pascal.caffemodel"
+          "532698b83c2e8fa5a010bd996d19d30a  fcn8s-heavy-pascal.prototxt"
           "2ceed3c64cdf0a06823ae78a8b8adcc9  yolov3.onnx"
           "497ad0774f4e0b59e4f2c77ae88fcdfc  squeezenet1.1-7.onnx"
           "23b36ca3a4dd80f9dad6cb19325ce312  fcn-resnet50-11.onnx"

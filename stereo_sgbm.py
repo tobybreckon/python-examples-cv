@@ -10,7 +10,7 @@
 
 # Acknowledgements:
 
-# http://opencv-python-tutroals.readthedocs.org/en/latest/ \
+# http://opencv-python-tutorials.readthedocs.org/en/latest/ \
 # py_tutorials/py_calib3d/py_table_of_contents_calib3d/py_table_of_contents_calib3d.html
 
 # http://docs.ros.org/electric/api/cob_camera_calibration/html/calibrator_8py_source.html
@@ -84,6 +84,14 @@ class StereoCamera:
                     args.camera_to_use)
                 exit()
 
+            # override default camera resolution
+
+            if (args.set_resolution is not None):
+                self.camZED.set(cv2.CAP_PROP_FRAME_HEIGHT,
+                                args.set_resolution[1])
+                self.camZED.set(cv2.CAP_PROP_FRAME_WIDTH,
+                                args.set_resolution[0])
+
             # report resolution currently in use for ZED (as various
             # options exist) can use .get()/.set() to read/change also
 
@@ -112,6 +120,13 @@ class StereoCamera:
                     starting at camera #:",
                     args.camera_to_use)
                 exit()
+
+        # override default camera resolution (for all but ZED camera, as above)
+
+        if ((args.set_resolution is not None) and not (args.zed)):
+            for cam in (self.camL, self.camR):
+                cam.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+                cam.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
 
         self.cameras_opened = True
 
@@ -166,6 +181,13 @@ parser.add_argument(
     type=int,
     help="specify camera to use",
     default=0)
+parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H \
+            (for ZED: size of combined left + right image)')
 parser.add_argument(
     "-cbx",
     "--chessboardx",

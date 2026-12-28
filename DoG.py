@@ -43,7 +43,7 @@ parser.add_argument(
     "--set_resolution",
     type=int,
     nargs=2,
-    help='override default camera resolution as H W')
+    help='override default camera resolution as W H')
 parser.add_argument("-i", "--is_image", action='store_true',
                     help="specify file is an image, not a video")
 parser.add_argument(

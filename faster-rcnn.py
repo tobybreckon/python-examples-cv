@@ -64,6 +64,12 @@ parser.add_argument(
     help="rescale image by this factor",
     default=1.0)
 parser.add_argument(
+    "-s",
+    "--set_resolution",
+    type=int,
+    nargs=2,
+    help='override default camera resolution as W H')
+parser.add_argument(
     "-fs",
     "--fullscreen",
     action='store_true',
@@ -237,9 +243,16 @@ def forward_onnx(net, image, width, height):
     # N.B. this network takes 8-bit RGB images as input (not a float tensor)
     rgb = cv2.cvtColor(cv2.resize(image, (width, height)), cv2.COLOR_BGR2RGB)
     net.setInput(rgb[np.newaxis])
-    boxes, scores, classes, num = net.forward(
-        ['detection_boxes:0', 'detection_scores:0',
-         'detection_classes:0', 'num_detections:0'])
+    try:
+        boxes, scores, classes, num = net.forward(
+            ['detection_boxes:0', 'detection_scores:0',
+             'detection_classes:0', 'num_detections:0'])
+    except cv2.error as e:
+        # the CUDA backend of OpenCV 5.2 gives this error when there is nothing
+        # to detect in the image, so return no detections (else re-raise it)
+        if ('output.size() == count' not in str(e)):
+            raise
+        return np.zeros((1, 1, 0, 7), np.float32)
 
     n = int(num.flatten()[0])
     detections = np.zeros((1, 1, n, 7), np.float32)
@@ -323,6 +336,16 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
 
     # create window by name (as resizable)
     cv2.namedWindow(window_name, cv2.WINDOW_NORMAL)
+
+    # override default camera resolution
+
+    if (args.set_resolution is not None):
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, args.set_resolution[1])
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, args.set_resolution[0])
+
+    print("INFO: input resolution : (",
+          int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), "x",
+          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)), ")")
 
     while (keep_processing):
 

@@ -20,6 +20,8 @@
 # To use with OpenCV 5.x first download the following files:
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
 # https://huggingface.co/opencv/opencv_contribution/resolve/main/faster_rcnn_inception_v2_coco_2018_01_28/faster_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx
+# (+ the smaller files in the models/ sub-directory of this repository, which
+# allow this model to run on the GPU with OpenCV 5.x)
 
 # or for OpenCV 4.x first download and unpack the following files:
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_coco.txt
@@ -103,9 +105,9 @@ parser.add_argument(
     "-w",
     "--weights_file",
     type=str,
-    help="network weights",
-    default=("faster_rcnn_inception_v2_coco_2018_01_28_2026jul.onnx"
-             if use_onnx else
+    help="network weights (for OpenCV 5.x: part 1 of the network)",
+    default=("models/faster_rcnn_inception_v2_coco_2018_01_28_2026jul"
+             + "_part1.onnx" if use_onnx else
              "faster_rcnn_inception_v2_coco_2018_01_28"
              + "/frozen_inference_graph.pb"))
 
@@ -234,31 +236,43 @@ def getOutputsNames(net):
 # Run the ONNX version of the network on an image and return the detections in
 # the same format as OpenCV 4.x, i.e. a 1 x 1 x N x 7 array with each row as
 # (0, class id, confidence, left, top, right, bottom) with positions 0 -> 1
-# net: an OpenCV DNN module network object
+# nets: list of OpenCV DNN module network objects, one for each part of the
+#       network (as OpenCV 5.x only uses the GPU if it supports every layer,
+#       the selection of boxes is split out into parts 2 + 4 for the CPU)
 # image: image to perform detection on
 # width, height: input size for the network
 
 
-def forward_onnx(net, image, width, height):
-    # N.B. this network takes 8-bit RGB images as input (not a float tensor)
-    rgb = cv2.cvtColor(cv2.resize(image, (width, height)), cv2.COLOR_BGR2RGB)
-    net.setInput(rgb[np.newaxis])
-    try:
-        boxes, scores, classes, num = net.forward(
-            ['detection_boxes:0', 'detection_scores:0',
-             'detection_classes:0', 'num_detections:0'])
-    except cv2.error as e:
-        # the CUDA backend of OpenCV 5.2 gives this error when there is nothing
-        # to detect in the image, so return no detections (else re-raise it)
-        if ('output.size() == count' not in str(e)):
-            raise
-        return np.zeros((1, 1, 0, 7), np.float32)
+def forward_onnx(nets, image, width, height):
 
-    n = int(num.flatten()[0])
+    # scale pixels from 0 -> 255 to -1 -> 1
+
+    values = {'image': cv2.dnn.blobFromImage(
+        image, 1 / 127.5, (width, height), [127.5, 127.5, 127.5],
+        swapRB=True, crop=False)}
+
+    # run each part in turn, using the outputs from any of the earlier parts
+
+    for net, (inputs, outputs) in zip(nets, [
+            (['image'],
+             ['features', 'anchor_scores', 'anchor_positions']),
+            (['anchor_scores', 'anchor_positions'],
+             ['boxes', 'box_count', 'crop_rows', 'crop_columns']),
+            (['features', 'crop_rows', 'crop_columns'],
+             ['class_scores', 'class_positions']),
+            (['class_scores', 'class_positions', 'boxes', 'box_count'],
+             ['detection_boxes', 'detection_scores', 'detection_classes',
+              'num_detections'])]):
+        for name in inputs:
+            net.setInput(values[name], name)
+        values.update(zip(outputs, net.forward(outputs)))
+
+    n = int(values['num_detections'].flatten()[0])
     detections = np.zeros((1, 1, n, 7), np.float32)
-    detections[0, 0, :, 1] = classes.flatten()[:n] - 1
-    detections[0, 0, :, 2] = scores.flatten()[:n]
-    detections[0, 0, :, 3:7] = boxes.reshape(-1, 4)[:n, [1, 0, 3, 2]]
+    detections[0, 0, :, 1] = values['detection_classes'].flatten()[:n] - 1
+    detections[0, 0, :, 2] = values['detection_scores'].flatten()[:n]
+    detections[0, 0, :, 3:7] = (
+        values['detection_boxes'].reshape(-1, 4)[:n, [1, 0, 3, 2]])
     return detections
 
 ##########################################################################
@@ -300,22 +314,49 @@ with open(classesFile, 'rt') as f:
 # using them
 
 if (use_onnx):
-    net = cv2.dnn.readNetFromONNX(args.weights_file)
+    nets = [cv2.dnn.readNetFromONNX(
+        args.weights_file.replace("_part1", "_part" + str(i)))
+        for i in range(1, 5)]
 else:
     net = cv2.dnn.readNet(args.config_file, args.weights_file)
+    nets = [net]
     output_layer_names = getOutputsNames(net)
 
-# set up compute target as one of [GPU, OpenCL, CPU]
+# set up compute target as one of [GPU, OpenCL, CPU] (for OpenCV 5.x this is
+# for every other part only, as those in between only select boxes on the CPU)
 
-if (args.target == 'gpu'):
-    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
-    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
-elif (args.target == 'opencl'):
-    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
-    net.setPreferableTarget(cv2.dnn.DNN_TARGET_OPENCL)
-else:
-    net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
-    net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+for net in nets[0::2]:
+    if ((args.target == 'gpu')
+            and (cv2.cuda.getCudaEnabledDeviceCount() > 0)):
+        net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
+        net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
+    elif (args.target == 'opencl'):
+        net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
+        net.setPreferableTarget(cv2.dnn.DNN_TARGET_OPENCL)
+    else:
+        net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
+        net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+
+# confirm the backend in use, as OpenCV uses the CPU instead if the one that is
+# requested is not available or does not support all of the model (OpenCV 5.x)
+
+backend_in_use = args.target.upper()
+
+if (((args.target == 'gpu') and (cv2.cuda.getCudaEnabledDeviceCount() < 1))
+        or ((args.target == 'opencl') and not (cv2.ocl.haveOpenCL()))):
+    backend_in_use = "CPU (" + backend_in_use + " not available)"
+
+elif ((args.target != 'cpu') and (hasattr(nets[0], 'finalizeNet'))):
+
+    # OpenCV 5.x only adds these layers to the model when it runs on the CPU
+
+    for net in nets[0::2]:
+        net.finalizeNet()
+    if (any(net.getLayersCount('TransformLayout') > 0 for net in nets[0::2])):
+        backend_in_use = ("CPU (" + backend_in_use
+                          + " not fully supported for this model)")
+
+print("INFO: backend in use :", backend_in_use)
 
 ##########################################################################
 
@@ -367,7 +408,7 @@ if (((args.video_file) and (cap.open(str(args.video_file))))
                     frame, (0, 0), fx=args.rescale, fy=args.rescale)
 
         if (use_onnx):
-            results = [forward_onnx(net, frame, inpWidth, inpHeight)]
+            results = [forward_onnx(nets, frame, inpWidth, inpHeight)]
         else:
             # create a 4D tensor (OpenCV 'blob') from image frame (pixels not
             # scaled, image resized)

@@ -141,7 +141,8 @@ else:
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
-if (args.target == 'gpu'):
+if ((args.target == 'gpu')
+        and (cv2.cuda.getCudaEnabledDeviceCount() > 0)):
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
 elif (args.target == 'opencl'):
@@ -150,6 +151,26 @@ elif (args.target == 'opencl'):
 else:
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+
+# confirm the backend in use, as OpenCV uses the CPU instead if the one that is
+# requested is not available or does not support all of the model (OpenCV 5.x)
+
+backend_in_use = args.target.upper()
+
+if (((args.target == 'gpu') and (cv2.cuda.getCudaEnabledDeviceCount() < 1))
+        or ((args.target == 'opencl') and not (cv2.ocl.haveOpenCL()))):
+    backend_in_use = "CPU (" + backend_in_use + " not available)"
+
+elif ((args.target != 'cpu') and (hasattr(net, 'finalizeNet'))):
+
+    # OpenCV 5.x only adds these layers to the model when it runs on the CPU
+
+    net.finalizeNet()
+    if (net.getLayersCount('TransformLayout') > 0):
+        backend_in_use = ("CPU (" + backend_in_use
+                          + " not fully supported for this model)")
+
+print("INFO: backend in use :", backend_in_use)
 
 ##########################################################################
 

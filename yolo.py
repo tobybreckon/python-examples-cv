@@ -33,6 +33,8 @@
 # Zeming Li, Jian Sun - https://arxiv.org/abs/2107.08430
 
 # https://github.com/opencv/opencv_zoo/raw/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx
+# (+ the smaller files in the models/ sub-directory of this repository, which
+# allow this model to run on the GPU with OpenCV 5.x)
 
 ##########################################################################
 
@@ -117,13 +119,18 @@ args = parser.parse_args()
 # OpenCV 5.x no longer supports Darknet (.cfg / .weights) models, hence use
 # ONNX format for YOLOv3 instead (YOLOX is always in ONNX format)
 
-use_darknet = ((args.model == 'yolov3')
-               and (int(cv2.__version__.split(".")[0]) < 5))
+use_opencv5 = (int(cv2.__version__.split(".")[0]) >= 5)
+use_darknet = ((args.model == 'yolov3') and not (use_opencv5))
+
+# for YOLOX with OpenCV 5.x use a version where all layers are supported on the
+# GPU (reads weights from the original file, which 4.x does not support)
 
 if (args.weights_file is None):
     args.weights_file = {'yolov3': ('yolov3.weights' if use_darknet
                                     else 'yolov3.onnx'),
-                         'yolox': 'object_detection_yolox_2022nov.onnx'
+                         'yolox': ('models/object_detection_yolox_2022nov_gpu'
+                                   + '.onnx' if use_opencv5 else
+                                   'object_detection_yolox_2022nov.onnx')
                          }[args.model]
 
 ##########################################################################
@@ -335,7 +342,8 @@ else:
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
-if (args.target == 'gpu'):
+if ((args.target == 'gpu')
+        and (cv2.cuda.getCudaEnabledDeviceCount() > 0)):
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
 elif (args.target == 'opencl'):
@@ -344,6 +352,26 @@ elif (args.target == 'opencl'):
 else:
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+
+# confirm the backend in use, as OpenCV uses the CPU instead if the one that is
+# requested is not available or does not support all of the model (OpenCV 5.x)
+
+backend_in_use = args.target.upper()
+
+if (((args.target == 'gpu') and (cv2.cuda.getCudaEnabledDeviceCount() < 1))
+        or ((args.target == 'opencl') and not (cv2.ocl.haveOpenCL()))):
+    backend_in_use = "CPU (" + backend_in_use + " not available)"
+
+elif ((args.target != 'cpu') and (hasattr(net, 'finalizeNet'))):
+
+    # OpenCV 5.x only adds these layers to the model when it runs on the CPU
+
+    net.finalizeNet()
+    if (net.getLayersCount('TransformLayout') > 0):
+        backend_in_use = ("CPU (" + backend_in_use
+                          + " not fully supported for this model)")
+
+print("INFO: backend in use :", backend_in_use)
 
 ##########################################################################
 

@@ -21,6 +21,8 @@
 # -> classification_classes_ILSVRC2012.txt
 # https://github.com/onnx/models/raw/main/validated/vision/classification/squeezenet/model/squeezenet1.1-7.onnx
 # -> squeezenet1.1-7.onnx
+# (+ the smaller files in the models/ sub-directory of this repository, which
+# allow this model to run on the GPU with OpenCV 5.x)
 
 ##########################################################################
 
@@ -131,11 +133,18 @@ with open("classification_classes_ILSVRC2012.txt", 'rt') as f:
 
 # (ONNX format, as OpenCV 5.x no longer supports Caffe models)
 
-net = cv2.dnn.readNetFromONNX("squeezenet1.1-7.onnx")
+# for OpenCV 5.x use a version where all layers are supported on the GPU (this
+# reads the weights from the original file, which OpenCV 4.x does not support)
+
+if (int(cv2.__version__.split(".")[0]) >= 5):
+    net = cv2.dnn.readNetFromONNX("models/squeezenet1.1-7_gpu.onnx")
+else:
+    net = cv2.dnn.readNetFromONNX("squeezenet1.1-7.onnx")
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
-if (args.target == 'gpu'):
+if ((args.target == 'gpu')
+        and (cv2.cuda.getCudaEnabledDeviceCount() > 0)):
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
 elif (args.target == 'opencl'):
@@ -144,6 +153,26 @@ elif (args.target == 'opencl'):
 else:
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+
+# confirm the backend in use, as OpenCV uses the CPU instead if the one that is
+# requested is not available or does not support all of the model (OpenCV 5.x)
+
+backend_in_use = args.target.upper()
+
+if (((args.target == 'gpu') and (cv2.cuda.getCudaEnabledDeviceCount() < 1))
+        or ((args.target == 'opencl') and not (cv2.ocl.haveOpenCL()))):
+    backend_in_use = "CPU (" + backend_in_use + " not available)"
+
+elif ((args.target != 'cpu') and (hasattr(net, 'finalizeNet'))):
+
+    # OpenCV 5.x only adds these layers to the model when it runs on the CPU
+
+    net.finalizeNet()
+    if (net.getLayersCount('TransformLayout') > 0):
+        backend_in_use = ("CPU (" + backend_in_use
+                          + " not fully supported for this model)")
+
+print("INFO: backend in use :", backend_in_use)
 
 ##########################################################################
 

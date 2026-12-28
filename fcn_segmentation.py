@@ -24,6 +24,8 @@
 
 # OpenCV 5.x (as Caffe models are no longer supported):
 # https://github.com/onnx/models/raw/main/validated/vision/object_detection_segmentation/fcn/model/fcn-resnet50-11.onnx
+# (+ the smaller files in the models/ sub-directory of this repository, which
+# allow this model to run on the GPU with OpenCV 5.x)
 # https://raw.githubusercontent.com/opencv/opencv/master/samples/data/dnn/object_detection_classes_pascal_voc.txt
 
 ##########################################################################
@@ -184,12 +186,13 @@ classes.insert(0, "background")  # insery a background class as 0
 # Load CNN model
 
 # OpenCV 5.x no longer supports Caffe models, hence use an ONNX format model
-# instead (here FCN with a ResNet-50 backbone)
+# instead (here FCN with a ResNet-50 backbone, using a version where all layers
+# are supported on the GPU which reads the weights from the original file)
 
 use_onnx = (int(cv2.__version__.split(".")[0]) >= 5)
 
 if (use_onnx):
-    net = cv2.dnn.readNetFromONNX("fcn-resnet50-11.onnx")
+    net = cv2.dnn.readNetFromONNX("models/fcn-resnet50-11_gpu.onnx")
 else:
     net = cv2.dnn.readNet(
         "fcn8s-heavy-pascal.caffemodel",
@@ -198,7 +201,8 @@ else:
 
 # set up compute target as one of [GPU, OpenCL, CPU]
 
-if (args.target == 'gpu'):
+if ((args.target == 'gpu')
+        and (cv2.cuda.getCudaEnabledDeviceCount() > 0)):
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_CUDA)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CUDA)
 elif (args.target == 'opencl'):
@@ -207,6 +211,26 @@ elif (args.target == 'opencl'):
 else:
     net.setPreferableBackend(cv2.dnn.DNN_BACKEND_DEFAULT)
     net.setPreferableTarget(cv2.dnn.DNN_TARGET_CPU)
+
+# confirm the backend in use, as OpenCV uses the CPU instead if the one that is
+# requested is not available or does not support all of the model (OpenCV 5.x)
+
+backend_in_use = args.target.upper()
+
+if (((args.target == 'gpu') and (cv2.cuda.getCudaEnabledDeviceCount() < 1))
+        or ((args.target == 'opencl') and not (cv2.ocl.haveOpenCL()))):
+    backend_in_use = "CPU (" + backend_in_use + " not available)"
+
+elif ((args.target != 'cpu') and (hasattr(net, 'finalizeNet'))):
+
+    # OpenCV 5.x only adds these layers to the model when it runs on the CPU
+
+    net.finalizeNet()
+    if (net.getLayersCount('TransformLayout') > 0):
+        backend_in_use = ("CPU (" + backend_in_use
+                          + " not fully supported for this model)")
+
+print("INFO: backend in use :", backend_in_use)
 
 ##########################################################################
 
